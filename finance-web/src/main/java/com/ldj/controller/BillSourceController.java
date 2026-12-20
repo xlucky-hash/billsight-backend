@@ -38,7 +38,7 @@ public class BillSourceController {
     public Result listSources() {
         return Result.success(List.of(
                 Map.of("type", "FILE", "name", "文件/截图导入", "desc", "上传 CSV / Excel / 图片"),
-                Map.of("type", "ALIPAY", "name", "支付宝账单", "desc", "对接支付宝沙箱，未配置密钥时自动使用模拟数据"),
+                Map.of("type", "ALIPAY", "name", "支付宝账单", "desc", "线上演示走沙箱/模拟通道；真机开启扫码通道后可真人扫码采集"),
                 Map.of("type", "WECHAT", "name", "微信账单", "desc", "微信支付商户号需企业资质，当前为模拟数据")
         ));
     }

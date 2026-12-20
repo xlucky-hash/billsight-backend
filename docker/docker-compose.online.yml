@@ -62,6 +62,10 @@ services:
       RPA_TIMEOUT_MS: "${RPA_TIMEOUT_MS}"
       # JVM 内存调优：低配机器限制堆内存，避免 OOM
       JAVA_OPTS: "-Xms256m -Xmx512m -XX:MaxMetaspaceSize=128m"
+      # 上传文件统一落到宿主机挂卷目录，容器重建不丢文件
+      STORAGE_BASE: "/app/data/bills"
+    volumes:
+      - ./uploads:/app/data/bills
     depends_on:
       mysql:
         condition: service_healthy

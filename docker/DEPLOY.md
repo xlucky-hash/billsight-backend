@@ -47,6 +47,7 @@ docker/
 │   ├── init.sql                            # 数据库初始化脚本（建表 + 种子数据）
 │   └── clear-bills.sql                     # 账单数据清空脚本（换密钥时用）
 ├── docker-compose.yml                      # 一键编排所有服务
+├── uploads/                                # 上传文件挂卷目录（账单截图/文件，容器重建不丢失，已 gitignore）
 ├── .env                                    # 私有环境变量（密钥/口令，已 gitignore）
 ├── .env.example                            # 环境变量模板（可提交）
 └── DEPLOY.md                               # 本文档

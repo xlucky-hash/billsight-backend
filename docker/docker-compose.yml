@@ -54,6 +54,10 @@ services:
       RPA_BASE_URL: "${RPA_BASE_URL}"
       RPA_SHARED_KEY: "${RPA_SHARED_KEY}"
       RPA_TIMEOUT_MS: "${RPA_TIMEOUT_MS}"
+      # 上传文件统一落到宿主机挂卷目录，容器重建不丢文件、两实例共享同一份上传目录
+      STORAGE_BASE: "/app/data/bills"
+    volumes:
+      - ./uploads:/app/data/bills
     depends_on:
       mysql:
         condition: service_healthy
@@ -85,6 +89,10 @@ services:
       RPA_BASE_URL: "${RPA_BASE_URL}"
       RPA_SHARED_KEY: "${RPA_SHARED_KEY}"
       RPA_TIMEOUT_MS: "${RPA_TIMEOUT_MS}"
+      # 上传文件统一落到宿主机挂卷目录，容器重建不丢文件、两实例共享同一份上传目录
+      STORAGE_BASE: "/app/data/bills"
+    volumes:
+      - ./uploads:/app/data/bills
     depends_on:
       mysql:
         condition: service_healthy

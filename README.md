@@ -31,7 +31,7 @@ finance-bill-backend        聚合 POM，统一构建入口
 | 安全 | JWT 登录态、AES-256-GCM 字段加密 + HMAC 盲索引、判重指纹 HMAC |
 | 并发 | 自定义 ThreadPoolExecutor + CompletableFuture 异步解析 |
 | 部署 | Docker Compose（MySQL + 双后端 + Nginx）、Nginx 轮询负载均衡 |
-| 测试 | JUnit 5 + Mockito（7 个核心测试类 28 条用例；含 4 个上下文加载测试共 11 个测试类 43 条） |
+| 测试 | JUnit 5 + Mockito（8 个核心测试类 32 条用例；含 4 个上下文加载测试共 12 个测试类 47 条） |
 | 构建 | Maven 3.9+（多模块） |
 
 ## 核心能力
@@ -116,6 +116,7 @@ docker compose up -d --build
 
 - 访问 `http://localhost`：Nginx 托管前端静态资源，并将 `/api` 轮询转发至 `backend_1`(8082) 与 `backend_2`(8081)；
 - MySQL 映射在宿主机 `3307`，首次启动自动执行 `docker/mysql/init.sql`；
+- 上传的账单截图/文件通过 `./uploads:/app/data/bills` 挂卷持久化到宿主机，容器重建不丢文件，双后端共享同一份上传目录；
 - 低配云服务器请使用 `docker-compose.online.yml`（单后端、限制 JVM/MySQL 内存、默认关闭 RPA），详见 [`docker/DEPLOY.md`](docker/DEPLOY.md)。
 
 > `.env` 已被 `.gitignore` 排除，请勿提交真实密钥；`docker/backend/*.jar` 与 `docker/frontend/dist` 同样不入库，由构建产物提供。
@@ -147,7 +148,7 @@ java -jar finance-web/target/finance-web-0.0.1-SNAPSHOT.jar --spring.profiles.ac
 mvn -f finance-bill-backend/pom.xml test
 ```
 
-核心业务测试共 7 个测试类 28 条用例：
+核心业务测试共 8 个测试类 32 条用例：
 
 | 模块 | 测试类 | 用例数 | 覆盖内容 |
 | --- | --- | --- | --- |
@@ -158,8 +159,9 @@ mvn -f finance-bill-backend/pom.xml test
 | finance-service | `ClassificationServiceImplTest` | 5 | 规则 + 贝叶斯两级共识与大模型兜底 |
 | finance-service | `BayesServiceImplTest` | 4 | 贝叶斯训练与后验概率 |
 | finance-service | `OcrServiceImplTest` | 7 | OCR 异常处理、宽松时间格式、模糊提示与 LLM 兜底 |
+| finance-service | `FileBillSourceTest` | 4 | 非账单图片/缺少金额图片的友好提示、CSV 解析路由 |
 
-另有 4 个上下文加载/冒烟测试（`FinanceCommonApplicationTests` 1 条、`FinanceDomainApplicationTests` 1 条、`FinanceServiceApplicationTests` 0 条、`FinanceWebApplicationTests` 13 条，共 15 条），`mvn test` 实际执行 11 个测试类 43 条用例。
+另有 4 个上下文加载/冒烟测试（`FinanceCommonApplicationTests` 1 条、`FinanceDomainApplicationTests` 1 条、`FinanceServiceApplicationTests` 0 条、`FinanceWebApplicationTests` 13 条，共 15 条），`mvn test` 实际执行 12 个测试类 47 条用例。
 
 前端仓库：[billsight-frontend](https://github.com/xlucky-hash/billsight-frontend)（其余前端测试为 Vitest，41 条用例）。
 

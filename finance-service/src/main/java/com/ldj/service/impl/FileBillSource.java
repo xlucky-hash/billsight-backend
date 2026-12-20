@@ -44,7 +44,15 @@ public class FileBillSource implements BillSource {
                 || ext.equals(".webp") || ext.equals(".gif") || ext.equals(".bmp")) {
             try (InputStream inputStream = fileStorage.load(context.getUserId(), context.getObjectKey())) {
                 Txn txn = ocrService.recognizeImage(inputStream);
-                return txn == null ? List.of() : List.of(txn);
+                if (txn == null) {
+                    // 图片里没有可抽取的票证字段（如随手拍的风景照、聊天截图）
+                    throw new BusinessException("图片识别失败：未识别到有效账单信息，请上传清晰的支付账单截图");
+                }
+                if (txn.getAmount() == null) {
+                    // 金额是账单的核心字段，txn.amount 为 NOT NULL，提前拦截避免数据库报错直接透出给用户
+                    throw new BusinessException("未识别到交易金额：请上传包含金额信息的完整账单截图");
+                }
+                return List.of(txn);
             } catch (IOException e) {
                 log.error("OCR 文件读取失败", e);
                 throw new BusinessException("文件读取失败", e);

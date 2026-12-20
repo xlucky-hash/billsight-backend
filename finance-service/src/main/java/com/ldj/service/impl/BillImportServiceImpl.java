@@ -210,10 +210,21 @@ public class BillImportServiceImpl implements BillImportService {
             importBatch.setStatus("FAILED");
             importBatch.setTotalCount(0);
             importBatch.setSuccessCount(0);
-            importBatch.setErrorMsg(e.getMessage());
+            importBatch.setErrorMsg(friendlyErrorMsg(e));
             importBatchService.updateStatus(importBatch);
             throw new BusinessException("导入失败", e);
         }
+    }
+
+    /**
+     * 把异常转换为面向用户的失败原因：业务异常直接透出中文文案；
+     * 数据库约束、空指针等技术异常统一兜底为通用提示，避免把英文堆栈信息展示在前端。
+     */
+    private String friendlyErrorMsg(Exception e) {
+        if (e instanceof BusinessException && e.getMessage() != null && !e.getMessage().isBlank()) {
+            return e.getMessage();
+        }
+        return "导入失败：文件处理异常，请检查文件内容或稍后重试";
     }
 
     /**

@@ -38,3 +38,5 @@ desktop.ini
 # ---- 部署目录中的构建产物（由 CI/本地构建生成，不入库）----
 docker/frontend/dist/
 docker/backend/*.jar
+# ---- 运行期上传目录（用户账单图片/文件，不入库）----
+docker/uploads/

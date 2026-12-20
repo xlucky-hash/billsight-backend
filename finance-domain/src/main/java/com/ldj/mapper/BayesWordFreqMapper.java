@@ -16,4 +16,8 @@ public interface BayesWordFreqMapper {
 
     @Select("SELECT * FROM bayes_word_freq")
     List<BayesWordFreq> selectAll();
+
+    // 反向扣减词频（回滚用）：freq_count - 1，减到 0 以下由 GREATEST 兜底
+    void decrementWordFreq(@Param("categoryName") String categoryName,
+                           @Param("words") Set<String> words);
 }

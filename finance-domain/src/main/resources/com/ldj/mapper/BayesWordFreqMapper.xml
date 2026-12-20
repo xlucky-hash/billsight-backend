@@ -8,4 +8,14 @@
         </foreach>
          ON DUPLICATE KEY UPDATE freq_count = freq_count + 1
     </select>
+
+    <update id="decrementWordFreq">
+        UPDATE bayes_word_freq
+        SET freq_count = GREATEST(freq_count - 1, 0)
+        WHERE category_name = #{categoryName}
+          AND word IN
+          <foreach collection='words' item='w' open='(' separator=',' close=')'>
+            #{w}
+          </foreach>
+    </update>
 </mapper>

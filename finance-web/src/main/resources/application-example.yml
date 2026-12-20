@@ -29,3 +29,10 @@ aliyun:
     # 留空时 OCR 接口返回未启用提示，其余功能不受影响
     access-key-id: "在此填写 AccessKeyId"
     access-key-secret: "在此填写 AccessKeySecret"
+
+alipay:
+  # 支付宝沙箱密钥（可选）：留空时支付宝账单拉取自动降级为 Mock 模拟数据
+  # 沙箱 APPID / 应用私钥 / 支付宝公钥 均为敏感信息，勿提交版本库
+  app-id: "在此填写沙箱 APPID"
+  private-key: "在此填写应用私钥"
+  alipay-public-key: "在此填写支付宝公钥"

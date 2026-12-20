@@ -1,0 +1,88 @@
+# ============================================================
+# 线上版部署配置（腾讯云 CVM 2核2G 低配适配）
+# 敏感信息统一从 .env 注入，严禁在本文件中明文写死。
+# 与原版差异：
+#   1. 双后端 -> 单后端（2G 内存跑两个 JVM 会 OOM）
+#   2. JVM 限 512M 堆内存、MySQL 限 256M（低配内存调优）
+#   3. RPA 关闭（线上无真人扫码，走沙箱/Mock 优雅降级）
+#   4. 保留 Nginx upstream 结构（答辩讲负载均衡架构用），实际单节点
+# ============================================================
+services:
+  # ============ 1. MySQL 数据库（限内存） ============
+  mysql:
+    image: mysql:8.0
+    container_name: mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD}"
+      MYSQL_DATABASE: "${MYSQL_DATABASE}"
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    command:
+      - --default-authentication-plugin=mysql_native_password
+      - --innodb-buffer-pool-size=128M
+      - --performance-schema=OFF
+    # 低配内存限制：防止 MySQL 把 2G 内存吃光
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+
+  # ============ 2. 后端（单实例，JVM 限 512M） ============
+  backend:
+    build:
+      context: ./backend
+    container_name: backend
+    environment:
+      DB_HOST: "${DB_HOST}"
+      DB_PORT: "${DB_PORT}"
+      DB_NAME: "${DB_NAME}"
+      DB_USERNAME: "${DB_USERNAME}"
+      DB_PASSWORD: "${DB_PASSWORD}"
+      FINANCE_ENC_KEY: "${FINANCE_ENC_KEY}"
+      FINANCE_BLIND_KEY: "${FINANCE_BLIND_KEY}"
+      BILL_DEDUP_HMAC_KEY: "${BILL_DEDUP_HMAC_KEY}"
+      LLM_API_KEY: "${LLM_API_KEY}"
+      ALIYUN_OCR_ACCESS_KEY_ID: "${ALIYUN_OCR_ACCESS_KEY_ID}"
+      ALIYUN_OCR_ACCESS_KEY_SECRET: "${ALIYUN_OCR_ACCESS_KEY_SECRET}"
+      ALIPAY_APP_ID: "${ALIPAY_APP_ID}"
+      ALIPAY_PRIVATE_KEY: "${ALIPAY_PRIVATE_KEY}"
+      ALIPAY_PUBLIC_KEY: "${ALIPAY_PUBLIC_KEY}"
+      RPA_ENABLED: "${RPA_ENABLED}"
+      RPA_BASE_URL: "${RPA_BASE_URL}"
+      RPA_SHARED_KEY: "${RPA_SHARED_KEY}"
+      RPA_TIMEOUT_MS: "${RPA_TIMEOUT_MS}"
+      # JVM 内存调优：低配机器限制堆内存，避免 OOM
+      JAVA_OPTS: "-Xms256m -Xmx512m -XX:MaxMetaspaceSize=128m"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+
+  # ============ 3. Nginx 统一入口 ============
+  nginx:
+    image: nginx:alpine
+    container_name: nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./frontend/dist:/usr/share/nginx/html:ro
+    depends_on:
+      - backend
+
+volumes:
+  mysql_data:

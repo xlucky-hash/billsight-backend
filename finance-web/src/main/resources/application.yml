@@ -36,3 +36,43 @@ aliyun:
   ocr:
     access-key-id: ${ALIYUN_OCR_ACCESS_KEY_ID:}
     access-key-secret: ${ALIYUN_OCR_ACCESS_KEY_SECRET:}
+
+# 支付宝沙箱（个人可申请）：未配置密钥时自动降级为模拟账单数据
+# 真实 APPID / 私钥 / 公钥属于敏感信息，严禁在版本库中明文写死，
+# 请通过环境变量注入或写入 application-local.yml（已被 .gitignore 排除）。
+alipay:
+  enabled: ${ALIPAY_ENABLED:true}                              # 拿到沙箱密钥后改 true
+  gateway: ${ALIPAY_GATEWAY:https://openapi-sandbox.dl.alipaydev.com/gateway.do}
+  app-id: ${ALIPAY_APP_ID:}                                    # 沙箱 APPID（留空则降级 Mock）
+  private-key: ${ALIPAY_PRIVATE_KEY:}                          # 应用私钥（留空则降级 Mock）
+  alipay-public-key: ${ALIPAY_PUBLIC_KEY:}                     # 支付宝公钥（留空则降级 Mock）
+
+# RPA 常驻服务（宿主机 rpa_server.py）：启用后支付宝账单优先走 RPA 扫码爬取真实账单，
+# 失败或未启用时降级到上面的沙箱/Mock 逻辑。base-url 与 shared-key 通过环境变量注入。
+rpa:
+  enabled: ${RPA_ENABLED:false}                                # 联调时改 true
+  base-url: ${RPA_BASE_URL:http://host.docker.internal:9000}
+  shared-key: ${RPA_SHARED_KEY:}
+  timeout-ms: ${RPA_TIMEOUT_MS:180000}                         # 扫码爬取耗时长，默认 3 分钟
+springdoc:
+  swagger-ui:
+    enabled: true
+  api-docs:
+    enabled: true
+
+# 判重指纹 HMAC 盲索引：密钥从环境变量注入，未注入时用兜底默认值（仅限本地开发）
+bill:
+  dedup:
+    hmac-key: ${BILL_DEDUP_HMAC_KEY:default-insecure-hmac-key-change-me}
+    migrated: ${BILL_DEDUP_MIGRATED:false}
+
+# 账单敏感字段加密（商户名 AES-256-GCM 加密 + HMAC 盲索引等值搜索）
+# 密钥从环境变量注入，未注入时用兜底默认值（仅限本地开发，生产必须注入）
+finance:
+  enc:
+    # 是否启用加密。存量明文数据迁移完成前可先置 false 平滑过渡，再切 true
+    enabled: ${FINANCE_ENC_ENABLED:true}
+    # AES-256-GCM 密钥：可以是 Base64(32字节) 或任意口令（内部用 SHA-256 派生为 32 字节）
+    key: ${FINANCE_ENC_KEY:local-dev-key-change-me-in-production}
+    # HMAC-SHA256 盲索引密钥：必须与 AES 密钥不同
+    blind-key: ${FINANCE_BLIND_KEY:local-dev-blind-key-change-me-in-production}

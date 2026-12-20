@@ -60,33 +60,37 @@ public class MatchMethod {
 
     public void trainUserRuleWeight(Integer userId, String feature, Integer categoryId)
     {
-        UserRule rule = matchMapper.selectUserRuleByIdAndFeature(userId, feature);
+        try {
+            UserRule rule = matchMapper.selectUserRuleByIdAndFeature(userId, feature);
 
-        if(rule != null)
-        {
-            if(!rule.getCategoryId().equals(categoryId))
+            if(rule != null)
             {
-                rule.setCategoryId(categoryId);
+                if(!rule.getCategoryId().equals(categoryId))
+                {
+                    rule.setCategoryId(categoryId);
+                }
+                rule.setWeight(rule.getWeight().add(new BigDecimal("0.2")));
+                rule.setHitCount(rule.getHitCount() + 1);
+                matchMapper.userSave(rule);
+                log.info("反哺成功：更新已有用户规则 -> {}", feature);
             }
-            rule.setWeight(rule.getWeight().add(new BigDecimal("0.2")));
-            rule.setHitCount(rule.getHitCount() + 1);
-            matchMapper.userSave(rule);
-            log.info("反哺成功：更新已有用户规则 -> {}", feature);
-        }
-        else
-        {
-            UserRule newUser = new UserRule();
-            newUser.setUserId(userId);
-            newUser.setCategoryId(categoryId);
-            newUser.setFeature(feature);
-            newUser.setWeight(new BigDecimal("1.0"));
-            newUser.setHitCount(1);
-            newUser.setEnabled(1);
-            newUser.setCreatedAt(LocalDateTime.now());
-            newUser.setUpdatedAt(LocalDateTime.now());
-            matchMapper.insertUserRule(newUser);
+            else
+            {
+                UserRule newUser = new UserRule();
+                newUser.setUserId(userId);
+                newUser.setCategoryId(categoryId);
+                newUser.setFeature(feature);
+                newUser.setWeight(new BigDecimal("1.0"));
+                newUser.setHitCount(1);
+                newUser.setEnabled(1);
+                newUser.setCreatedAt(LocalDateTime.now());
+                newUser.setUpdatedAt(LocalDateTime.now());
+                matchMapper.insertUserRule(newUser);
 
-            log.info("反哺成功：生成全新用户规则 -> {}", feature);
+                log.info("反哺成功：生成全新用户规则 -> {}", feature);
+            }
+        } catch (Exception e) {
+            log.error("反哺用户规则失败：userId={}, feature={}, categoryId={}, err={}", userId, feature, categoryId, e.getMessage());
         }
     }
 

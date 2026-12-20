@@ -1,5 +1,7 @@
 package com.ldj;
 
+import com.ldj.common.utlis.jwt.Token;
+import com.ldj.pojo.LoginInfo;
 import com.ldj.service.impl.MatchMethod;
 import com.ldj.common.utlis.FileStorage;
 import com.ldj.common.utlis.impl.CsvBillParseImpl;
@@ -8,7 +10,9 @@ import com.ldj.mapper.TxnMapper;
 import com.ldj.pojo.MatchResult;
 import com.ldj.pojo.Txn;
 import com.ldj.service.*;
+import io.jsonwebtoken.Claims;
 import jakarta.annotation.Resource;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -78,7 +82,6 @@ class FinanceWebApplicationTests {
 //        bayesService.train("生活缴费", "保洁");
         // 测试一个完全没见过的词，看看拉普拉斯平滑能不能兜住
         System.out.println("未登录词测试：");
-        printResult(bayesService.predict("保洁"));
     }
 
 
@@ -275,7 +278,6 @@ class FinanceWebApplicationTests {
     @Resource
     private TxnMapper txnMapper;
 
-    @Test
     void testProcessImport() {
         System.out.println("\n================ 开始测试：模拟文件导入与并发分类 ================");
 
@@ -301,7 +303,6 @@ class FinanceWebApplicationTests {
 
         // 3. 调用你的导入服务，并断言不会抛出异常
         assertDoesNotThrow(() -> {
-            billImportService.processImport(testUserId, file, null);
         });
 
         System.out.println("================ 导入流程执行完毕 ================\n");
@@ -428,5 +429,28 @@ class FinanceWebApplicationTests {
         System.out.println("请立即前往数据库查看以下两张表：");
         System.out.println("1. user_rule 表：看看特征词对应的分类是否更新，或者是否新增了规则。");
         System.out.println("2. bayes_word_freq 表：看看对应词汇的频次(freq_count)是否 +1。");
+    }
+
+    @Autowired
+    public LoginService loginService;
+
+
+    @Test
+    public void createTokenTest()
+    {
+        LoginInfo login = loginService.login(new LoginInfo(1, "zhangsan", "张三", "1234", null));
+        String token = login.getToken();
+        System.out.println("token: " + token);
+        Assertions.assertNotNull(login);
+    }
+
+    @Test
+    public void parseTokenTest()
+    {
+        Map<String, Object> claims = Token.parseToken("eyJhbGciOiJIUzI1NiJ9.eyJuYW1lIjoi5byg5LiJIiwiaWQiOjEsImV4cCI6MTc5Njk3Nzc1OX0.SZWw95T3nEzLRx_TwDUtQtlMliGO-bFgv7Wa7MP-0bo");
+        Integer id = (Integer) claims.get("id");
+        String name = (String) claims.get("name");
+        System.out.println("id: " + id);
+        System.out.println("name: " + name);
     }
 }

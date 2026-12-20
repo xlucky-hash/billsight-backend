@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ldj.mapper.CategoriesMapper">
+    <select id="selectCategories" resultType="com.ldj.pojo.CategoryDict">
+        SELECT
+            id,
+            scope,
+            user_id,
+            parent_id,
+            name,
+            direction,
+            icon,
+            sort,
+            CASE WHEN scope = 0 THEN 1 ELSE 0 END AS builtin
+        FROM category
+        WHERE status = 1
+          AND (scope = 0 OR (scope = 1 AND user_id = #{userId}))
+        <if test="direction != null and direction != ''">
+          AND (direction = #{direction} OR direction = 'BOTH')
+        </if>
+        ORDER BY sort ASC, id ASC
+    </select>
+</mapper>

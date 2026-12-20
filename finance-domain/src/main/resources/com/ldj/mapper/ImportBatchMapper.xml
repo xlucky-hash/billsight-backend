@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ldj.mapper.ImportBatchMapper">
+
+    <resultMap id="ImportBatchMap" type="com.ldj.pojo.ImportBatch">
+        <id column="id" property="id"/>
+        <result column="batch_id" property="batchId"/>
+        <result column="user_id" property="userId"/>
+        <result column="account_id" property="accountId"/>
+        <result column="source_type" property="sourceType"/>
+        <result column="file_object_key" property="fileObjectKey"/>
+        <result column="storage_type" property="storageType"/>
+        <result column="file_size" property="fileSize"/>
+        <result column="status" property="status"/>
+        <result column="total_count" property="totalCount"/>
+        <result column="success_count" property="successCount"/>
+        <result column="error_msg" property="errorMsg"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="updated_at" property="updatedAt"/>
+        <result column="confirmed_at" property="confirmedAt"/>
+        <result column="duplicate_count" property="duplicateCount"/>
+    </resultMap>
+
+    <insert id="insertOne" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO import_batch
+        <trim prefix="(" suffix=")" suffixOverrides=",">
+            <if test="batchId != null">batch_id,</if>
+            <if test="userId != null">user_id,</if>
+            <if test="accountId != null">account_id,</if>
+            <if test="sourceType != null">source_type,</if>
+            <if test="fileObjectKey != null">file_object_key,</if>
+            <if test="storageType != null">storage_type,</if>
+            <if test="fileSize != null">file_size,</if>
+            <if test="status != null">status,</if>
+            <if test="totalCount != null">total_count,</if>
+            <if test="successCount != null">success_count,</if>
+        </trim>
+        VALUES
+        <trim prefix="(" suffix=")" suffixOverrides=",">
+            <if test="batchId != null">#{batchId},</if>
+            <if test="userId != null">#{userId},</if>
+            <if test="accountId != null">#{accountId},</if>
+            <if test="sourceType != null">#{sourceType},</if>
+            <if test="fileObjectKey != null">#{fileObjectKey},</if>
+            <if test="storageType != null">#{storageType},</if>
+            <if test="fileSize != null">#{fileSize},</if>
+            <if test="status != null">#{status},</if>
+            <if test="totalCount != null">#{totalCount},</if>
+            <if test="successCount != null">#{successCount},</if>
+        </trim>
+
+    </insert>
+
+    <select id="selectByBatchId" resultMap="ImportBatchMap">
+        SELECT * FROM import_batch WHERE batch_id = #{batchId}
+    </select>
+
+    <update id="updateStatus">
+        UPDATE import_batch
+        <set>
+            <if test="status != null">status = #{status},</if>
+            <if test="totalCount != null">total_count = #{totalCount},</if>
+            <if test="fileObjectKey != null">file_object_key = #{fileObjectKey},</if>
+            <if test="successCount != null">success_count = #{successCount},</if>
+            <if test="errorMsg != null">error_msg = #{errorMsg},</if>
+            <if test="confirmedAt != null">confirmed_at = #{confirmedAt},</if>
+            <if test="duplicateCount != null">duplicate_count = #{duplicateCount}</if>
+        </set>
+        WHERE batch_id = #{batchId}
+    </update>
+
+    <select id="selectByUserId" resultMap="ImportBatchMap">
+        SELECT * FROM import_batch
+        <where>
+            user_id = #{userId}
+            <if test="status != null and status != ''">
+                AND status = #{status}
+            </if>
+        </where>
+        ORDER BY created_at DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="countByUserId" resultType="long">
+        SELECT COUNT(*) FROM import_batch
+        <where>
+            user_id = #{userId}
+            <if test="status != null and status != ''">
+                AND status = #{status}
+            </if>
+        </where>
+    </select>
+
+    <select id="selectByPage" resultMap="ImportBatchMap">
+        SELECT * FROM import_batch
+        <where>
+            user_id = #{userId}
+            <if test="status != null and status != ''">AND status = #{status}</if>
+        </where>
+        ORDER BY created_at DESC, id DESC
+    </select>
+
+</mapper>

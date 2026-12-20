@@ -14,9 +14,10 @@ public interface BayesCategoryStatMapper {
     @Select("SELECT * FROM bayes_category_stat")
     List<BayesCategoryStat> selectAll();
 
-    @Select("select id from bayes_category_stat where category_name = #{categoryName}")
-    Integer selectCategoryIdByCategoryName(String categoryName);
-
-    @Select("select category_name from bayes_category_stat where id = #{categoryId}")
+    @Select("select name category_name from category where id = #{categoryId}")
     String selectCategoryNameById(Integer categoryId);
+
+    // 反向扣减：doc_count - 1，total_words - addWords（回滚用）
+    void decrementDocCount(@org.apache.ibatis.annotations.Param("categoryName") String categoryName,
+                           @org.apache.ibatis.annotations.Param("addWords") Integer addWords);
 }

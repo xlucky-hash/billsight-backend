@@ -31,7 +31,7 @@ public class ThreadPoolConfig {
         ex.setCorePoolSize(10);        // = 大模型并发上限
         ex.setMaxPoolSize(20);
         ex.setQueueCapacity(500);
-        ex.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+        ex.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
         ex.setThreadNamePrefix("classify-worker-");
         ex.initialize();
         return ex;

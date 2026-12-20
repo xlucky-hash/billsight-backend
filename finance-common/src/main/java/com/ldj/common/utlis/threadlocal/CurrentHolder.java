@@ -1,4 +1,4 @@
-package com.ldj.common.utlis;
+package com.ldj.common.utlis.threadlocal;
 
 import org.springframework.stereotype.Component;
 

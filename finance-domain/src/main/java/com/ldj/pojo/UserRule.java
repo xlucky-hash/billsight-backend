@@ -16,6 +16,8 @@ public class UserRule {
     private String feature;
     // 分类Id
     private Integer categoryId;
+    // 分类名（JOIN category 得出，非表字段）
+    private String categoryName;
     // 命中次数
     private Integer hitCount;
     // 权重

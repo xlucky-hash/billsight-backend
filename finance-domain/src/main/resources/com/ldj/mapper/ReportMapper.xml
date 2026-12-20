@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ldj.mapper.ReportMapper">
+
+    <!-- 公共过滤：当前用户 + 已确认 + 指定月份 + 可选账户
+         交易时间取 COALESCE(txn_time, created_at)：历史导入数据若缺少交易时间则用导入时间兜底，保证能进入按月报表 -->
+    <sql id="monthFilter">
+        t.user_id = #{userId}
+        AND t.status = 'CONFIRMED'
+        AND YEAR(COALESCE(t.txn_time, t.created_at)) = #{year}
+        AND MONTH(COALESCE(t.txn_time, t.created_at)) = #{month}
+        <if test="accountId != null">
+            AND t.account_id = #{accountId}
+        </if>
+    </sql>
+
+    <!-- 收入方向过滤：兼容历史数据中的中文「收入/收/入账」等写法 -->
+    <sql id="incomeFilter">
+        t.direction IN ('INCOME', '收入', '收', '入账', '收款', '进账', 'IN', 'CREDIT')
+    </sql>
+
+    <!-- 支出方向过滤：兼容历史数据中的中文「支出/支/消费」等写法 -->
+    <sql id="expenseFilter">
+        t.direction IN ('EXPENSE', '支出', '支', '消费', '付款', '扣款', '出账', 'OUT', 'DEBIT')
+    </sql>
+
+    <select id="sumIncome" resultType="java.math.BigDecimal">
+        SELECT COALESCE(SUM(t.amount), 0)
+        FROM txn t
+        WHERE <include refid="monthFilter"/>
+          AND <include refid="incomeFilter"/>
+    </select>
+
+    <select id="sumExpense" resultType="java.math.BigDecimal">
+        SELECT COALESCE(SUM(t.amount), 0)
+        FROM txn t
+        WHERE <include refid="monthFilter"/>
+          AND <include refid="expenseFilter"/>
+    </select>
+
+    <!-- 支出构成：按分类聚合（txn.category_id 关联 category 分类字典表） -->
+    <select id="expenseByCategory" resultType="com.ldj.pojo.CategoryAmount">
+        SELECT
+            c.id AS categoryId,
+            c.name AS name,
+            SUM(t.amount) AS amount
+        FROM txn t
+        LEFT JOIN category c ON c.id = t.category_id
+        WHERE <include refid="monthFilter"/>
+          AND <include refid="expenseFilter"/>
+        GROUP BY c.id, c.name
+        ORDER BY amount DESC
+    </select>
+
+    <!-- 收入构成 -->
+    <select id="incomeByCategory" resultType="com.ldj.pojo.CategoryAmount">
+        SELECT
+            c.id AS categoryId,
+            c.name AS name,
+            SUM(t.amount) AS amount
+        FROM txn t
+        LEFT JOIN category c ON c.id = t.category_id
+        WHERE <include refid="monthFilter"/>
+          AND <include refid="incomeFilter"/>
+        GROUP BY c.id, c.name
+        ORDER BY amount DESC
+    </select>
+
+    <!-- 近 N 个月趋势：按自然月聚合，缺失月份补零在服务层处理 -->
+    <select id="monthlyTrend" resultType="com.ldj.pojo.TrendPoint">
+        SELECT
+            DATE_FORMAT(COALESCE(t.txn_time, t.created_at), '%Y-%m') AS month,
+            COALESCE(SUM(CASE WHEN <include refid="incomeFilter"/> THEN t.amount ELSE 0 END), 0) AS income,
+            COALESCE(SUM(CASE WHEN <include refid="expenseFilter"/> THEN t.amount ELSE 0 END), 0) AS expense
+        FROM txn t
+        WHERE t.user_id = #{userId}
+          AND t.status = 'CONFIRMED'
+          AND COALESCE(t.txn_time, t.created_at) &gt;= DATE_SUB(STR_TO_DATE(CONCAT(#{year}, '-', #{month}, '-01'), '%Y-%m-%d'), INTERVAL #{months} MONTH)
+          AND COALESCE(t.txn_time, t.created_at) &lt; DATE_ADD(STR_TO_DATE(CONCAT(#{year}, '-', #{month}, '-01'), '%Y-%m-%d'), INTERVAL 1 MONTH)
+        <if test="accountId != null">
+            AND t.account_id = #{accountId}
+        </if>
+        GROUP BY DATE_FORMAT(COALESCE(t.txn_time, t.created_at), '%Y-%m')
+        ORDER BY month ASC
+    </select>
+
+    <!-- 指定月份支出构成（用于与上月对比） -->
+    <select id="expenseByCategoryForMonth" resultType="com.ldj.pojo.CategoryAmount">
+        SELECT
+            c.id AS categoryId,
+            c.name AS name,
+            SUM(t.amount) AS amount
+        FROM txn t
+        LEFT JOIN category c ON c.id = t.category_id
+        WHERE t.user_id = #{userId}
+          AND t.status = 'CONFIRMED'
+          AND YEAR(COALESCE(t.txn_time, t.created_at)) = #{year}
+          AND MONTH(COALESCE(t.txn_time, t.created_at)) = #{month}
+        <if test="accountId != null">
+            AND t.account_id = #{accountId}
+        </if>
+          AND <include refid="expenseFilter"/>
+        GROUP BY c.id, c.name
+        ORDER BY amount DESC
+    </select>
+
+    <!-- 指定月份支出商户 TopN。
+         加密后 counterparty_enc 为密文（AES-GCM 随机 IV，每条都不同），不能直接 GROUP BY；
+         改用 counterparty_blind（HMAC 盲索引，同一商户稳定）分组，name 取该组一条密文，
+         由 service 层用 AesGcmEncryptor 解密还原为明文商户名。 -->
+    <select id="topMerchants" resultType="com.ldj.pojo.MerchantStat">
+        SELECT
+            MAX(t.counterparty_enc) AS name,
+            SUM(t.amount) AS amount,
+            COUNT(*) AS count
+        FROM txn t
+        WHERE t.user_id = #{userId}
+          AND t.status = 'CONFIRMED'
+          AND YEAR(COALESCE(t.txn_time, t.created_at)) = #{year}
+          AND MONTH(COALESCE(t.txn_time, t.created_at)) = #{month}
+        <if test="accountId != null">
+            AND t.account_id = #{accountId}
+        </if>
+          AND <include refid="expenseFilter"/>
+        GROUP BY t.counterparty_blind
+        ORDER BY amount DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>

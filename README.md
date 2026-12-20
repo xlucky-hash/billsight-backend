@@ -1,6 +1,6 @@
 # Billsight · 多源账单管理与个人财务分析系统（后端）
 
-Java 21 + Spring Boot 4 多模块后端。面向个人账单场景，提供 CSV / Excel 动态表头流式导入、支付详情页 OCR 识别、三级智能分类（规则 → 朴素贝叶斯 → 大模型兜底）、人工纠错闭环反哺、原始数据双表溯源。
+Java 21 + Spring Boot 4 多模块后端。面向个人账单场景，提供 CSV / Excel / 支付截图 OCR / 支付宝·微信账单源等多通道采集、判重与跨源去重、规则 + 朴素贝叶斯两级共识分类（大模型兜底）、人工纠错闭环反哺、报表与消费洞察、分享链接、智能引擎评测，并以 Docker Compose 一键部署（双后端 + Nginx 负载均衡）。
 
 > 智能应用开发比赛 · 赛题 B · 队伍：黎德锦 · 报名序号：2
 
@@ -10,156 +10,193 @@ Java 21 + Spring Boot 4 多模块后端。面向个人账单场景，提供 CSV 
 
 ```
 finance-bill-backend        聚合 POM，统一构建入口
-├── finance-domain          领域层：POJO、MyBatis Mapper 接口与 XML、枚举（无业务逻辑，被全层依赖）
-├── finance-common          公共层：账单解析器（CSV / Excel）、文件存储抽象、当前用户上下文
-├── finance-service         业务层：导入、匹配、规则、贝叶斯、分类、大模型、OCR、交易
-└── finance-web             接入层：Spring Boot 启动模块、Controller、线程池与 OCR 配置
+├── finance-domain          领域层：POJO、Mapper 接口与 XML、枚举、加密配置
+├── finance-common          公共层：账单解析器（CSV / Excel）、文件存储、JWT 过滤器、当前用户上下文、跨源匹配/转账检测
+├── finance-service         业务层：登录、导入批次、账单源（文件/微信/支付宝+RPA）、匹配判重、规则、贝叶斯、分类、大模型、OCR、交易、报表、分享、引擎评测
+└── finance-web             接入层：启动模块、13 个 Controller、全局异常处理、线程池与 OCR 配置
 ```
 
-依赖方向：`web → service → common → domain`。三个库模块均已在 POM 中跳过 `repackage`，仅 `finance-web` 产出可执行 Jar。
+依赖方向：`web → service → common → domain`。三个库模块在 POM 中跳过 `repackage`，仅 `finance-web` 产出可执行 Jar。
 
 ## 技术栈
 
 | 分类 | 选型 |
 | --- | --- |
 | 运行时 | JDK 21 |
-| 框架 | Spring Boot 4、Spring Web MVC |
+| 框架 | Spring Boot 4.0.9、Spring Web MVC |
 | 持久化 | MyBatis + MySQL 8.0（HikariCP 连接池） |
-| 文件解析 | OpenCSV（流式逐行）、Apache POI（流式读取） |
-| OCR | 阿里云 OCR SDK（支付详情页截图识别） |
-| 大模型 | OpenAI 兼容协议（默认对接 DeepSeek） |
-| 并发 | 自定义 ThreadPoolExecutor + CompletableFuture |
+| 文件解析 | OpenCSV（流式逐行）、Apache POI（流式读取 Excel） |
+| OCR | 阿里云 OCR SDK 3.1.3（支付详情页截图识别）+ 字段归一化 + 大模型兜底解析 |
+| 大模型 | OpenAI 兼容协议（默认对接 DeepSeek），SSE 流式输出，超时熔断 |
+| 安全 | JWT 登录态、AES-256-GCM 字段加密 + HMAC 盲索引、判重指纹 HMAC |
+| 并发 | 自定义 ThreadPoolExecutor + CompletableFuture 异步解析 |
+| 部署 | Docker Compose（MySQL + 双后端 + Nginx）、Nginx 轮询负载均衡 |
+| 测试 | JUnit 5 + Mockito（7 个测试类 28 条用例） |
 | 构建 | Maven 3.9+（多模块） |
-| 其他 | Lombok、JAXB |
 
-## 环境要求
+## 核心能力
 
-- **JDK 21**（`java -version` 需为 21）
-- **Maven 3.9+**
-- **MySQL 8.0+**
+1. **多通道采集**
+   - 官方账单文件：CSV / Excel 动态表头映射、逐行流式解析，摘要列写入 `txn.summary`（商品说明）；
+   - 支付截图 OCR：阿里云 OCR 识别 → `OcrFieldNormalizer` 字段归一化（兼容多种日期格式）→ 置信度校验，低置信度字段标记为可疑；
+   - 支付宝 / 微信账单源：`POST /api/bill-source/{sourceType}/fetch` 触发，支付宝优先调用宿主机 RPA 常驻服务（Playwright 扫码），未配置或失败时自动降级沙箱 / Mock；微信账单走本地导出的 CSV 解析。
+2. **判重与去重**
+   - 批内 / 跨批判重：基于商户、金额、时间生成 HMAC 指纹，重复导入直接拦截并统计跳过条数；
+   - 信用卡还款等内部划转由 `BillTransferDetector` 识别并跳过，不计入支出；
+   - 跨账单重复交易由 `CrossSourceMatcher` 按卡号后四位、金额、方向做 24 小时窗口跨源去重。
+3. **两级共识分类与大模型兜底**
+
+   | 阶段 | 策略 |
+   | --- | --- |
+   | 并行判定 | 规则引擎（用户规则优先于系统规则）+ 朴素贝叶斯（`bayes_word_freq` 后验概率）各自独立出结论 |
+   | 两级共识 | 一致 → `CONSENSUS` 共识采纳；仅规则 → `RULE` 规则优先；仅贝叶斯 → `NB`（低置信展示 Top3） |
+   | 大模型兜底 | 两者均未命中才升级 `LLM`，3 秒超时回落贝叶斯，连续失败触发 `LlmCircuitBreaker` 熔断 |
+
+4. **人工纠错闭环反哺**
+   用户在待校对页修改分类（`PATCH /api/transactions/{id}/category`）或确认入库时提交批量修正（`POST /api/import-batches/{batchId}/confirm`），系统同步更新纠错记录 `correction_event`、用户规则命中计数与贝叶斯词频统计，下一次同类账单即可被规则或模型直接命中。
+5. **敏感字段保护与双表溯源**
+   交易对方以 `counterparty_enc`（AES-256-GCM）加密存储，检索通过 HMAC 盲索引列完成，无需解密全表；`raw_record` 永久保留原始行文本或 OCR 结构化结果，与 `txn` 通过 `batch_id` 关联，可回溯原始凭证。
+6. **报表、洞察与分享**
+   月度收支汇总、分类占比、趋势、TOP 消费、消费洞察（支持 SSE 流式生成）、月度报表导出；可生成带有效期与撤销能力的只读分享链接 `GET /api/share/r/{token}`。
+7. **智能引擎与量化评测**
+   `GET /api/engine/overview` 返回引擎运行指标；`GET /api/engine/eval?fold=5` 按 5 折交叉验证输出 accuracy / Macro-F1 / Precision / Recall 及各折明细，随人工修正样本沉淀实时复现。
+
+## 数据库
+
+共 12 张业务表，初始化脚本见 [`docker/mysql/init.sql`](docker/mysql/init.sql)（含结构、索引、种子数据）：
+
+| 表名 | 作用 |
+| --- | --- |
+| `app_user` | 用户与登录凭证 |
+| `account` | 资金账户（支付宝 / 微信 / 银行卡 / 信用卡） |
+| `category` | 分类字典（支出 / 收入） |
+| `import_batch` | 导入批次（来源、状态、总数、成功/失败/重复数、创建时间） |
+| `txn` | 结构化交易（金额、方向、时间、商品说明、加密对方、分类与置信度、状态） |
+| `raw_record` | 原始行 / OCR 原始 JSON，可溯源 |
+| `sys_rule` / `user_rule` | 系统规则与用户规则 |
+| `bayes_category_stat` / `bayes_word_freq` | 朴素贝叶斯词频与类别统计 |
+| `correction_event` | 人工修正事件，用于反哺与评测样本 |
+| `share_link` | 报表分享链接 |
+
+其中 `txn` 的核心字段包括：`amount`、`direction`、`txn_time`、`summary`（商品说明）、`counterparty_enc` / `counterparty_blind`、`category_id`、`classify_source`（`CONSENSUS` / `RULE` / `NB` / `LLM` / `OCR_LLM`）、`ocr_confidence`、`status`（`PENDING_REVIEW` / `CONFIRMED`）、`batch_id`。
+
+## 接口清单
+
+后端共 13 个 Controller、31 个 REST 端点（另有 RPA 服务 2 个端点，详见《接口设计》文档）：
+
+| Controller | 前缀 | 端点 |
+| --- | --- | --- |
+| LoginController | `/api/auth` | `POST /login` |
+| FileController | `/api/files` | `POST /upload` |
+| BillSourceController | `/api/bill-source` | `GET /list`、`POST /{sourceType}/fetch` |
+| ImportBatchController | `/api/import-batches` | `GET`（分页）、`GET /{batchId}`、`GET /{batchId}/records`、`POST /{batchId}/confirm`、`POST /{batchId}/retry` |
+| TransactionsController | `/api/transactions` | `GET`（分页/搜索）、`GET /{id}`、`PATCH /{id}/category` |
+| CategoriesController | `/api/categories` | `GET` |
+| CorrectionEventController | `/api/corrections` | `GET` |
+| AccountsController | `/api/accounts` | `GET`、`POST`、`PUT /{id}`、`DELETE /{id}` |
+| UserRuleController | `/api/user-rules` | `GET`、`DELETE /{id}` |
+| ReportController | `/api/reports` | `GET /monthly`、`GET /insights`、`GET /llm-insight`、`GET /llm-insight/stream`（SSE）、`GET /monthly/export` |
+| ShareController | `/api/share` | `POST /create`、`GET /mine`、`GET /r/{token}`、`POST /revoke/{token}` |
+| EngineController | `/api/engine` | `GET /overview` |
+| EvalController | `/api/engine` | `GET /eval` |
+
+返回数据统一由 `Result` 包装：`code=1` 成功、`code=0` 失败，`msg` 为提示信息，`data` 为业务数据；异常由 `GlobalExceptionHandler` 统一转换为业务错误。
 
 ## 快速开始
 
-### 1. 初始化数据库
+### 方式一：Docker Compose 一键部署（推荐）
+
+环境要求：Docker Desktop / Docker Engine + Compose v2。
 
 ```bash
-mysql -u root -p < sql/setup.sql
+cd docker
+cp .env.example .env      # 按注释填写数据库口令、加密密钥、LLM/OCR/RPA 等可选配置
+docker compose up -d --build
 ```
 
-脚本会创建 `match` 库、6 张表（`txn`、`raw_record`、`sys_rule`、`user_rule`、`bayes_category_stat`、`bayes_word_freq`），并写入系统内置规则与贝叶斯初始词频作为种子数据。
+- 访问 `http://localhost`：Nginx 托管前端静态资源，并将 `/api` 轮询转发至 `backend_1`(8082) 与 `backend_2`(8081)；
+- MySQL 映射在宿主机 `3307`，首次启动自动执行 `docker/mysql/init.sql`；
+- 低配云服务器请使用 `docker-compose.online.yml`（单后端、限制 JVM/MySQL 内存、默认关闭 RPA），详见 [`docker/DEPLOY.md`](docker/DEPLOY.md)。
 
-> 注意：脚本包含 `DROP TABLE IF EXISTS`，用于重建表结构，请勿在已有生产数据上直接执行。
+> `.env` 已被 `.gitignore` 排除，请勿提交真实密钥；`docker/backend/*.jar` 与 `docker/frontend/dist` 同样不入库，由构建产物提供。
 
-### 2. 配置私有参数
+### 方式二：本地构建运行
 
-数据库口令与第三方密钥不进入版本库，需本地生成：
+环境要求：JDK 21、Maven 3.9+、MySQL 8.0+。
 
 ```bash
-# Windows
-copy src\main\resources\application-example.yml finance-web\src\main\resources\application-local.yml
+# 1. 初始化数据库（创建 match 库与 12 张表 + 种子数据）
+mysql -u root -p < docker/mysql/init.sql
 
-# macOS / Linux
+# 2. 准备本地私有配置（不进入版本库）
 cp finance-web/src/main/resources/application-example.yml finance-web/src/main/resources/application-local.yml
-```
+#    填入数据库口令，以及可选的 LLM / OCR / 加密密钥
 
-打开 `finance-web/src/main/resources/application-local.yml`，填写：
-
-| 配置项 | 必填 | 说明 |
-| --- | --- | --- |
-| `spring.datasource.password` | 是 | MySQL 密码 |
-| `llm.api-key` | 否 | 大模型兜底分类密钥，留空则降级为规则 + 贝叶斯 |
-| `aliyun.ocr.access-key-id` | 否 | 阿里云 OCR，留空则 OCR 接口返回未启用 |
-| `aliyun.ocr.access-key-secret` | 否 | 同上 |
-
-所有配置项同时支持环境变量注入（`DB_PASSWORD`、`LLM_API_KEY`、`ALIYUN_OCR_ACCESS_KEY_ID` 等），优先级高于配置文件，适合部署环境使用。
-
-### 3. 构建
-
-```bash
+# 3. 构建
 mvn -f finance-bill-backend/pom.xml clean package -DskipTests
+
+# 4. 运行（默认 8080 端口）
+java -jar finance-web/target/finance-web-0.0.1-SNAPSHOT.jar --spring.profiles.active=local
 ```
 
-产物：`finance-web/target/finance-web-0.0.1-SNAPSHOT.jar`（约 61 MB，含全部依赖）
+`application.yml` 中所有敏感配置均为环境变量占位（`DB_PASSWORD`、`LLM_API_KEY`、`ALIYUN_OCR_ACCESS_KEY_ID`、`ALIYUN_OCR_ACCESS_KEY_SECRET`、`FINANCE_ENC_KEY`、`FINANCE_BLIND_KEY`、`BILL_DEDUP_HMAC_KEY`、`RPA_BASE_URL`、`RPA_SHARED_KEY` 等），环境变量优先级高于配置文件。
 
-### 4. 启动
+### 运行测试
 
 ```bash
-java -jar finance-web/target/finance-web-0.0.1-SNAPSHOT.jar
+mvn -f finance-bill-backend/pom.xml test
 ```
 
-启动成功后监听 `http://localhost:8080`。验证：
+当前共 7 个测试类 28 条用例：
 
-```bash
-curl http://localhost:8080/api/files/upload
-```
+| 模块 | 测试类 | 用例数 | 覆盖内容 |
+| --- | --- | --- | --- |
+| finance-common | `CsvBillParseImplTest` | 5 | CSV 表头映射、金额/方向/商品说明解析 |
+| finance-common | `ExcelBillParseImplTest` | 1 | Excel 解析与 summary 写入 |
+| finance-common | `CrossSourceMatcherTest` | 2 | 24 小时跨源去重匹配 |
+| finance-service | `MatchServiceImplTest` | 4 | 判重指纹与内部划转跳过 |
+| finance-service | `ClassificationServiceImplTest` | 5 | 规则 + 贝叶斯两级共识与大模型兜底 |
+| finance-service | `BayesServiceImplTest` | 4 | 贝叶斯训练与后验概率 |
+| finance-service | `OcrServiceImplTest` | 7 | OCR 异常处理、宽松时间格式、模糊提示与 LLM 兜底 |
 
-前端仓库：[billsight-frontend](https://github.com/xlucky-hash/billsight-frontend)。前端将 `VITE_USE_MOCK` 置为 `false` 并配置 `/api` 代理后即可与本服务联调。
+前端仓库：[billsight-frontend](https://github.com/xlucky-hash/billsight-frontend)（其余前端测试为 Vitest，41 条用例）。
 
 ## 目录结构
 
 ```
-finance-bill-backend/        聚合 POM
-finance-domain/
-├── Enum/                    业务枚举（MatchType 等）
-├── mapper/                  MyBatis Mapper 接口（Txn / RawRecord / Match / Bayes*）
-├── pojo/                    实体与 DTO（Txn、RawRecord、Result 等）
-└── resources/com/ldj/mapper/  Mapper XML
+finance-bill-backend/pom.xml          聚合 POM
+finance-domain/                       实体、Mapper 接口与 XML、枚举、加密配置
 finance-common/
-└── common/utlis/            账单解析（BillParser + CSV/Excel 实现）、文件存储、用户上下文
+├── utlis/                            解析器、文件存储、JWT、过滤器、跨源匹配、卡号与内部划转识别
+└── src/test/                         解析器与跨源匹配测试
 finance-service/
-└── service/impl/            BillImport / Match / Classification / Bayes / Llm / Ocr / Txn
+├── service/                          服务接口与账单源抽象（BillSource）
+├── service/impl/                     登录、导入、匹配、规则、贝叶斯、分类、LLM、OCR、交易、报表、分享、引擎评测
+└── service/aliPay/                   支付宝 CSV 解析器与支付宝/模拟账单源
 finance-web/
-├── config/                  线程池、OCR 客户端配置
-├── controller/              FileController、TransactionsController
-└── resources/               application.yml 与本地私有配置
-sql/setup.sql                数据库初始化脚本（结构 + 种子数据）
+├── controller/                       13 个 REST Controller
+├── config/                           线程池、OCR 客户端
+├── handler/                          全局异常处理
+└── resources/                        application.yml / application-example.yml
+docker/
+├── docker-compose.yml                双后端 + Nginx 本地/答辩部署
+├── docker-compose.online.yml         线上单后端低配部署
+├── mysql/init.sql                    数据库初始化脚本
+├── nginx/nginx.conf                  静态资源 + /api 反向代理与负载均衡
+└── DEPLOY.md                         部署手册
+sql/                                  历史迁移与加密迁移脚本
+testdata/                             信用卡内部划转 / 跨源去重演示数据
 ```
-
-## 核心设计要点
-
-**1. 动态表头流式导入**
-不同银行导出的 CSV / Excel 列名与顺序不一致，导入时先读取表头做列名映射（别名表匹配），再逐行流式解析，全程不将整表载入内存，避免大文件 OOM。解析失败的行写入 `raw_record` 并标记状态，不阻断整批导入。
-
-**2. 三级分类与降级链路**
-
-| 层级 | 策略 | 命中即返回 |
-| --- | --- | --- |
-| 一级 | 规则匹配：用户规则优先于系统规则，按权重与优先级排序 | 是 |
-| 二级 | 朴素贝叶斯：基于 `bayes_word_freq` 词频计算后验概率 | 置信度达阈值即返回 |
-| 三级 | 大模型兜底：3 秒超时，超时或失败则回落到默认分类 | 是 |
-
-任一层不可用时自动降级，保证导入流程不中断。
-
-**3. 人工纠错闭环反哺**
-用户在 `PATCH /api/transactions/{id}/category` 修改分类后，系统同步更新用户规则命中计数与贝叶斯词频统计，下一次同类账单可被规则或模型直接命中，形成「纠错 → 学习 → 更准」的闭环。
-
-**4. 双表溯源**
-`txn` 存储结构化交易，`raw_record` 永久保留原始行文本或 OCR 结构化结果，通过 `batch_id` 关联。分类争议时可回溯原始凭证，也便于离线重跑解析逻辑。
-
-**5. 并发导入**
-批量文件的解析与 OCR 识别通过线程池 + `CompletableFuture` 并发执行，按批次汇总结果，单文件失败不影响其他文件。
-
-**6. 敏感字段处理**
-商户名称等敏感字段以 `counterparty_enc` 加密列存储；金额保持明文以支持聚合统计。文件落盘时对上传路径做规范化校验，防止路径穿越。
-
-## 已实现接口
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| POST | `/api/files/upload` | 上传 CSV / Excel，触发解析与分类导入 |
-| PATCH | `/api/transactions/{id}/category` | 修改账单分类并触发规则/词频反哺 |
-
-其余接口（登录、账户、分类字典、报表、用户规则、导入批次查询）已在服务层与 Mapper 层具备实现，控制器层尚未全部暴露；前端当前通过 Mock 层对接，接口契约见提交材料中的《接口设计》文档。
 
 ## 已知限制
 
-1. **控制器覆盖不全**：仅 2 个接口对外暴露，其余服务能力待补充 Controller。
-2. **无自动化测试**：`src/test` 下仅有应用启动测试，核心分类逻辑缺少单元测试覆盖。
-3. **大模型超时策略固定**：3 秒硬超时，未按模型响应特征做动态调整。
-4. **无分布式锁**：并发导入同一批次时依赖数据库唯一约束兜底，缺少分布式场景下的互斥控制。
-5. **OCR 依赖外部服务**：未配置密钥时该链路整体不可用，需保证降级路径正确。
-6. **缺少数据库迁移工具**：表结构通过 `sql/setup.sql` 手工执行，未接入 Flyway / Liquibase。
+1. 仅提供 HTTP 访问，生产环境建议在前置 Nginx 配置 HTTPS。
+2. 导入的原图保存在容器内目录且未挂载数据卷，重建后端容器会丢失已上传原图（数据本身已入库，不受影响）。
+3. OCR 对未识别到金额的非账单截图直接按导入失败处理，提示信息不够细化。
+4. 表结构通过 `init.sql` 手工执行，尚未接入 Flyway / Liquibase。
+5. 大模型仅在两级共识均未命中时兜底调用，超时为固定 3 秒，未做动态调整。
+6. 并发导入依赖数据库唯一约束与批次状态兜底，未引入分布式锁。
 
 ## 相关文档
 
-需求分析、原型设计、数据库设计、接口设计、初步验证五份技术文档随比赛材料提交。其中「初步验证」记录了本仓库的构建结果（五模块 `BUILD SUCCESS`）、启动耗时与上述限制项。
+需求分析、原型设计、数据库设计、接口设计、初步验证等技术文档随比赛材料提交；部署细节见 [`docker/DEPLOY.md`](docker/DEPLOY.md)。

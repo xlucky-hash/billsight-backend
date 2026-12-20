@@ -1,5 +1,6 @@
 package com.ldj.pojo;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import lombok.Data;
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -13,7 +14,7 @@ import java.time.LocalDateTime;
 public class Txn {
 
     // ================== 核心业务字段 ==================
-
+    @JsonAlias({"id", "txnId"})
     private Integer id;
 
     /** 用户ID (多租户隔离) */
@@ -21,6 +22,9 @@ public class Txn {
 
     /** 关联账户ID (比如是关联的哪张银行卡/支付宝) */
     private Integer accountId;
+
+    /** 账户名称（非表字段，查询时 LEFT JOIN account 得到） */
+    private String accountName;
 
     /** 交易时间 */
     @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
@@ -44,6 +48,14 @@ public class Txn {
     private String counterpartyEnc;
 
     /**
+     * 商户名盲索引（HMAC-SHA256 摘要，非表字段）。
+     * 用于「完整商户名等值匹配」搜索，替代加密后无法执行的 LIKE 模糊搜索。
+     * 由 service 层在写入/查询时通过 AesGcmEncryptor.blindIndex() 计算，
+     * 不参与 MyBatis 自动映射（在 TxnMapper.xml 中显式赋值）。
+     */
+    private String counterpartyBlind;
+
+    /**
      * 为了配合你之前的分类代码，加一个 merchant 的 get 方法。
      * 分类引擎里调用的 txn.getMerchant() 实际就是返回明文的交易对方。
      */
@@ -52,7 +64,7 @@ public class Txn {
         return this.counterpartyEnc;
     }
 
-    /** 摘要/备注 (如：午餐、打车) */
+    /** 商品说明/摘要 (如：午餐、打车；文件导入取「商品说明」列，OCR 取商品说明字段) */
     private String summary;
 
     /** 原始行号 (防止导入CSV时丢失行数追踪) */
@@ -68,6 +80,22 @@ public class Txn {
     private Integer categoryId;
 
     /**
+     * 最终分类名称（非表字段，查询时 LEFT JOIN category 得到）
+     */
+    private String categoryName;
+
+    /**
+     * 系统建议分类ID（校对页展示用，非表字段）
+     * 待校对阶段即分类引擎写入 category_id 的结果，这里映射给前端 systemCategoryId
+     */
+    private Integer systemCategoryId;
+
+    /**
+     * 系统建议分类名称（非表字段，查询时 LEFT JOIN category 得到）
+     */
+    private String systemCategoryName;
+
+    /**
      * 分类来源 (留痕溯源，核心考点)
      * RULE: 规则命中
      * NB: 朴素贝叶斯
@@ -79,6 +107,12 @@ public class Txn {
 
     /** 置信度 (0.0 ~ 1.0) */
     private Double confidence;
+
+    /**
+     * 低置信度时的 Top3 候选分类（JSON 字符串，非表字段映射由 select 时别名补齐）。
+     * 格式：[{"category":"餐饮","probability":0.5}, ...]，probability 已归一化，三者之和 = 1。
+     */
+    private String candidatesJson;
 
 
     // ================== 状态控制字段 ==================
@@ -107,4 +141,34 @@ public class Txn {
 
     // 反哺
     private boolean ruleUpdate;
+
+    // 新的分类id
+    private Integer newCategoryId;
+
+    // 账单指纹
+    private String dedupFingerprint;
+
+    /** 原始交易类型文本（如「商户消费」「信用卡还款」，数据库列 txn_type_raw） */
+    private String txnTypeRaw;
+
+    /** 支付卡尾号（如 1234），从「支付方式/收付款方式」或账户名中的 (1234) 提取，用于信用卡跨源判重 */
+    private String cardLast4;
+
+    /**
+     * 用户是否手动改过分类：0 否 / 1 是（数据库列 corrected）
+     * 用于标记「人工修正过的账单」，作为离线评测的留出集
+     */
+    private Integer corrected;
+
+    /**
+     * OCR 识别可信度（0~1），由识别结果可信度校验器计算。
+     * 用于「低置信度转人工复核」闭环（非表字段，暂不入库，前端展示用）。
+     */
+    private Double ocrConfidence;
+
+    /**
+     * OCR 可疑字段列表（JSON 字符串，如 ["金额","商户名"]）。
+     * 供前端高亮可疑字段、引导人工复核（非表字段，暂不入库）。
+     */
+    private String ocrSuspiciousFields;
 }

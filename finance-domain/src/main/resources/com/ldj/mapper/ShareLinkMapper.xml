@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.ldj.mapper.ShareLinkMapper">
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO share_link (user_id, token, share_type, year, month, account_id, title, expire_at, view_count, status, created_at)
+        VALUES (#{userId}, #{token}, #{shareType}, #{year}, #{month}, #{accountId}, #{title}, #{expireAt}, 0, 1, NOW())
+    </insert>
+
+    <select id="selectByToken" resultType="com.ldj.pojo.ShareLink">
+        SELECT id, user_id, token, share_type, year, month, account_id, title, expire_at, view_count, status, created_at
+        FROM share_link WHERE token = #{token}
+    </select>
+
+    <select id="selectMine" resultType="com.ldj.pojo.ShareLink">
+        SELECT id, user_id, token, share_type, year, month, account_id, title, expire_at, view_count, status, created_at
+        FROM share_link
+        WHERE user_id = #{userId}
+        ORDER BY created_at DESC
+    </select>
+
+    <update id="incrementViewCount">
+        UPDATE share_link SET view_count = view_count + 1 WHERE token = #{token}
+    </update>
+
+    <update id="revoke">
+        UPDATE share_link SET status = 0
+        WHERE token = #{token} AND user_id = #{userId}
+    </update>
+</mapper>

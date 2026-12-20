@@ -1,26 +1,74 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
 <mapper namespace="com.ldj.mapper.TxnMapper">
+
+    <!--
+      结果映射：counterparty_enc 列走 EncryptedStringTypeHandler 自动解密，
+      上层业务读到的永远是明文；counterparty_blind 为商户名盲索引（等值搜索用）。
+    -->
+    <resultMap id="TxnResultMap" type="com.ldj.pojo.Txn">
+        <id column="id" property="id"/>
+        <result column="user_id" property="userId"/>
+        <result column="account_id" property="accountId"/>
+        <result column="txn_time" property="txnTime"/>
+        <result column="amount" property="amount"/>
+        <result column="direction" property="direction"/>
+        <result column="batch_id" property="batchId"/>
+        <result column="counterparty_enc" property="counterpartyEnc"
+                typeHandler="com.ldj.config.EncryptedStringTypeHandler"/>
+        <result column="counterparty_blind" property="counterpartyBlind"/>
+        <result column="summary" property="summary"/>
+        <result column="category_id" property="categoryId"/>
+        <result column="categoryName" property="categoryName"/>
+        <result column="accountName" property="accountName"/>
+        <result column="systemCategoryId" property="systemCategoryId"/>
+        <result column="systemCategoryName" property="systemCategoryName"/>
+        <result column="classify_source" property="classifySource"/>
+        <result column="confidence" property="confidence"/>
+        <result column="candidates_json" property="candidatesJson"/>
+        <result column="status" property="status"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="updated_at" property="updatedAt"/>
+        <result column="dedup_fingerprint" property="dedupFingerprint"/>
+        <result column="txn_type_raw" property="txnTypeRaw"/>
+        <result column="card_last4" property="cardLast4"/>
+        <result column="corrected" property="corrected"/>
+    </resultMap>
+
+    <!--
+      批量插入：新增 txn_type_raw / card_last4；ON DUPLICATE KEY UPDATE id = id 依赖
+      uk_user_fp(user_id, dedup_fingerprint) 唯一索引，兜底并发提交时的重复导入（幂等）。
+    -->
     <insert id="insert" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO txn
         <trim prefix="(" suffix=")" suffixOverrides=",">
             user_id,
             counterparty_enc,
+            counterparty_blind,
+            summary,
             amount,
+            account_id,
             txn_time,
             category_id,
             classify_source,
             confidence,
             batch_id,
             direction,
-            status
+            status,
+            candidates_json,
+            dedup_fingerprint,
+            txn_type_raw,
+            card_last4
         </trim>
         VALUES
         <foreach collection="txn" item="item" separator=",">
             <trim prefix="(" suffix=")" suffixOverrides=",">
                 #{item.userId},
-                #{item.counterpartyEnc},
+                #{item.counterpartyEnc,typeHandler=com.ldj.config.EncryptedStringTypeHandler},
+                #{item.counterpartyBlind},
+                #{item.summary},
                 #{item.amount},
+                #{item.accountId},
                 #{item.txnTime},
                 #{item.categoryId},
                 #{item.classifySource},
@@ -28,11 +76,101 @@
                 #{item.batchId},
                 #{item.direction},
                 #{item.status},
+                #{item.candidatesJson},
+                #{item.dedupFingerprint},
+                #{item.txnTypeRaw},
+                #{item.cardLast4},
             </trim>
         </foreach>
+        ON DUPLICATE KEY UPDATE id = id
     </insert>
 
-    <update id="updateCategoryByTxn">
-
+    <update id="updateByTxns">
+        UPDATE txn
+        SET status = CASE id
+        <foreach collection="txn" item="item" separator=" ">
+            WHEN #{item.id} THEN #{item.status}
+        </foreach>
+        END
+        WHERE id IN
+        <foreach collection="txn" item="item" open="(" separator="," close=")">
+            #{item.id}
+        </foreach>
     </update>
+
+    <select id="selectById" resultMap="TxnResultMap">
+        select t.*, c.name as categoryName, a.name as accountName
+        from txn t
+        left join category c on t.category_id = c.id
+        left join account a on t.account_id = a.id
+        where t.id = #{id}
+    </select>
+
+    <select id="selectByBatchId" resultMap="TxnResultMap">
+        select t.*, c.name as categoryName, a.name as accountName,
+               t.category_id as systemCategoryId, c.name as systemCategoryName
+        from txn t
+        left join category c on t.category_id = c.id
+        left join account a on t.account_id = a.id
+        where t.batch_id = #{batchId} and t.status = #{status}
+    </select>
+
+    <!--
+      keyword 已在 service 层由明文转为 HMAC 盲索引（AesGcmEncryptor.blindIndex），
+      因此这里用 counterparty_blind 做等值匹配。加密后 LIKE 模糊搜索不可行，
+      等值匹配是「商户名搜索」在加密前提下保留的能力。
+    -->
+    <select id="selectByPage" resultMap="TxnResultMap">
+        select t.*, c.name as categoryName, a.name as accountName
+        from txn t
+        left join category c on t.category_id = c.id
+        left join account a on t.account_id = a.id
+        <where>
+            <if test="categoryPageResult.categoryId != null">
+                t.category_id = #{categoryPageResult.categoryId}
+            </if>
+            <if test="categoryPageResult.accountId != null">
+                and t.account_id = #{categoryPageResult.accountId}
+            </if>
+            <if test="categoryPageResult.direction != null and categoryPageResult.direction != ''">
+                and t.direction = #{categoryPageResult.direction}
+            </if>
+            <if test="categoryPageResult.keyword != null and categoryPageResult.keyword != ''">
+                and (t.counterparty_blind = #{categoryPageResult.keyword}
+                <if test="categoryPageResult.keywordText != null and categoryPageResult.keywordText != ''">
+                    or t.summary like concat('%', #{categoryPageResult.keywordText}, '%')
+                    or t.counterparty_enc like concat('%', #{categoryPageResult.keywordText}, '%')
+                </if>
+                )
+            </if>
+            <if test="categoryPageResult.begin != null and categoryPageResult.end != null">
+                and t.txn_time between #{categoryPageResult.begin} and #{categoryPageResult.end}
+            </if>
+            and t.user_id = #{userId}
+        </where>
+    </select>
+
+    <select id="selectExitingFingerprint" resultType="java.lang.String">
+        select dedup_fingerprint from txn where user_id = #{userId}
+        and dedup_fingerprint in
+                <foreach collection="finggerprint" item="finger" open="(" separator="," close=")">
+                    #{finger}
+                </foreach>
+    </select>
+
+    <!--
+      跨源判重候选：同用户、同卡尾号、时间落在 [begin, end] 窗口内的已入库交易。
+      由 service 层用 CrossSourceMatcher 在内存中做「同卡+同额+同向+不同账户+时间差≤24h」精确判定。
+    -->
+    <select id="selectCrossSourceCandidates" resultMap="TxnResultMap">
+        select id, user_id, account_id, txn_time, amount, direction, card_last4
+        from txn
+        where user_id = #{userId}
+          and card_last4 is not null
+          and card_last4 in
+          <foreach collection="cardLast4s" item="c" open="(" separator="," close=")">
+              #{c}
+          </foreach>
+          and txn_time between #{begin} and #{end}
+    </select>
 </mapper>
